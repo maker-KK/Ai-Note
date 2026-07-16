@@ -1,0 +1,28 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+.google-calendar-token.json
+google-client-secret.json
+client_secret*.json
+
+# Local runtime data
+.venv/
+node_modules/
+uploads/
+archive/
+logs/
+temp/
+*.wav
+*.mp3
+*.m4a
+*.mp4
+
+# Python and operating system artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Local agent state
+.claude-flow/
+.swarm/
