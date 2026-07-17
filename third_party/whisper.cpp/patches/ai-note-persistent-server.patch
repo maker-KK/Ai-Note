@@ -1,0 +1,207 @@
+diff --git a/examples/common-whisper.cpp b/examples/common-whisper.cpp
+index 6218a88..28372fb 100644
+--- a/examples/common-whisper.cpp
++++ b/examples/common-whisper.cpp
+@@ -154,6 +154,34 @@ int timestamp_to_sample(int64_t t, int n_samples, int whisper_sample_rate) {
+     return std::max(0, std::min((int) n_samples - 1, (int) ((t*whisper_sample_rate)/100)));
+ }
+ 
++int utf8_trailing_bytes_needed(const std::string & s) {
++    const int n = (int) s.size();
++    int i = n - 1;
++    while (i >= 0 && ((unsigned char) s[i] & 0xC0) == 0x80) {
++        --i;
++    }
++    if (i < 0) {
++        return 0;
++    }
++
++    const unsigned char c = (unsigned char) s[i];
++    int expected;
++    if ((c & 0x80) == 0x00) {
++        expected = 1;
++    } else if ((c & 0xE0) == 0xC0) {
++        expected = 2;
++    } else if ((c & 0xF0) == 0xE0) {
++        expected = 3;
++    } else if ((c & 0xF8) == 0xF0) {
++        expected = 4;
++    } else {
++        return 0;
++    }
++
++    const int have = n - i;
++    return have >= expected ? 0 : (expected - have);
++}
++
+ bool speak_with_file(const std::string & command, const std::string & text, const std::string & path, int voice_id) {
+     std::ofstream speak_file(path.c_str());
+     if (speak_file.fail()) {
+diff --git a/examples/common-whisper.h b/examples/common-whisper.h
+index 4134362..653a753 100644
+--- a/examples/common-whisper.h
++++ b/examples/common-whisper.h
+@@ -20,5 +20,8 @@ std::string to_timestamp(int64_t t, bool comma = false);
+ // given a timestamp get the sample
+ int timestamp_to_sample(int64_t t, int n_samples, int whisper_sample_rate);
+ 
++// Returns the number of trailing bytes still needed for s to end on a complete UTF-8 codepoint.
++int utf8_trailing_bytes_needed(const std::string & s);
++
+ // write text to file, and call system("command voice_id file")
+ bool speak_with_file(const std::string & command, const std::string & text, const std::string & path, int voice_id);
+diff --git a/examples/server/server.cpp b/examples/server/server.cpp
+index f6a7a83..16c9aca 100644
+--- a/examples/server/server.cpp
++++ b/examples/server/server.cpp
+@@ -101,6 +101,7 @@ struct whisper_params {
+     bool print_realtime  = false;
+     bool print_progress  = false;
+     bool no_timestamps   = false;
++    bool token_timestamps = true;
+     bool use_gpu         = true;
+     bool flash_attn      = true;
+     int32_t gpu_device   = 0;
+@@ -454,11 +455,45 @@ void whisper_print_segment_callback(struct whisper_context * ctx, struct whisper
+     }
+ }
+ 
++std::vector<std::string> collect_utf8_segment_texts(struct whisper_context * ctx) {
++    const int n_segments = whisper_full_n_segments(ctx);
++    std::vector<std::string> texts;
++    texts.reserve(n_segments);
++
++    for (int i = 0; i < n_segments; ++i) {
++        texts.emplace_back(whisper_full_get_segment_text(ctx, i));
++    }
++
++    // A multi-byte character can be split at a segment boundary. Move only
++    // leading continuation bytes so both adjacent JSON strings remain UTF-8.
++    for (int i = 0; i + 1 < n_segments; ++i) {
++        int needed = utf8_trailing_bytes_needed(texts[i]);
++        for (int j = i + 1; needed > 0 && j < n_segments; ++j) {
++            size_t moved = 0;
++            while (moved < texts[j].size() && needed > 0 &&
++                   ((unsigned char) texts[j][moved] & 0xC0) == 0x80) {
++                ++moved;
++                --needed;
++            }
++            if (moved > 0) {
++                texts[i].append(texts[j], 0, moved);
++                texts[j].erase(0, moved);
++            }
++            if (needed == 0 || !texts[j].empty()) {
++                break;
++            }
++        }
++    }
++
++    return texts;
++}
++
+ std::string output_str(struct whisper_context * ctx, const whisper_params & params, std::vector<std::vector<float>> pcmf32s) {
+     std::stringstream result;
+     const int n_segments = whisper_full_n_segments(ctx);
++    const auto segment_texts = collect_utf8_segment_texts(ctx);
+     for (int i = 0; i < n_segments; ++i) {
+-        const char * text = whisper_full_get_segment_text(ctx, i);
++        const std::string & text = segment_texts[i];
+         std::string speaker = "";
+ 
+         if (params.diarize && pcmf32s.size() == 2)
+@@ -550,6 +585,12 @@ void get_req_parameters(const Request & req, whisper_params & params)
+     {
+         params.no_timestamps = parse_str_to_bool(req.get_file_value("no_timestamps").content);
+     }
++    if (req.has_file("token_timestamps"))
++    {
++        params.token_timestamps = parse_str_to_bool(req.get_file_value("token_timestamps").content);
++    } else {
++        params.token_timestamps = !params.no_timestamps;
++    }
+     if (req.has_file("language"))
+     {
+         params.language = req.get_file_value("language").content;
+@@ -939,7 +980,7 @@ int main(int argc, char ** argv) {
+             wparams.logprob_thold    = params.logprob_thold;
+ 
+             wparams.no_timestamps    = params.no_timestamps;
+-            wparams.token_timestamps = !params.no_timestamps;
++            wparams.token_timestamps = params.token_timestamps;
+             wparams.no_context       = params.no_context;
+ 
+             wparams.suppress_nst     = params.suppress_nst;
+@@ -1066,11 +1107,12 @@ int main(int argc, char ** argv) {
+                 }
+             }
+             const int n_segments = whisper_full_n_segments(ctx);
++            const auto segment_texts = collect_utf8_segment_texts(ctx);
+             for (int i = 0; i < n_segments; ++i)
+             {
+                 json segment = json{
+                     {"id", i},
+-                    {"text", whisper_full_get_segment_text(ctx, i)},
++                    {"text", segment_texts[i]},
+                 };
+ 
+                 if (!params.no_timestamps) {
+@@ -1086,16 +1128,37 @@ int main(int argc, char ** argv) {
+                         continue;
+                     }
+ 
+-                    segment["tokens"].push_back(token.id);
+-                    json word = json{{"word", whisper_full_get_token_text(ctx, i, j)}};
+-                    if (!params.no_timestamps) {
+-                        word["start"] = token.t0 * 0.01;
+-                        word["end"] = token.t1 * 0.01;
+-                        word["t_dtw"] = token.t_dtw;
++                    if (params.token_timestamps) {
++                        segment["tokens"].push_back(token.id);
++                        std::string word_text = whisper_full_get_token_text(ctx, i, j);
++                        int64_t word_t1 = token.t1;
++
++                        while (j + 1 < n_tokens && utf8_trailing_bytes_needed(word_text) > 0) {
++                            const whisper_token_data next_token = whisper_full_get_token_data(ctx, i, j + 1);
++                            // Keep verbose_json tokens free of EOT ids, matching the pre-merge server behavior.
++                            if (next_token.id >= whisper_token_eot(ctx)) {
++                                break;
++                            }
++
++                            ++j;
++                            segment["tokens"].push_back(next_token.id);
++                            word_text += whisper_full_get_token_text(ctx, i, j);
++                            if (next_token.t1 > -1) {
++                                word_t1 = next_token.t1;
++                            }
++                            total_logprob += next_token.plog;
++                        }
++
++                        json word = json{{"word", word_text}};
++                        if (!params.no_timestamps) {
++                            word["start"] = token.t0 * 0.01;
++                            word["end"] = word_t1 * 0.01;
++                            word["t_dtw"] = token.t_dtw;
++                        }
++                        word["probability"] = token.p;
++                        segment["words"].push_back(word);
+                     }
+-                    word["probability"] = token.p;
+                     total_logprob += token.plog;
+-                    segment["words"].push_back(word);
+                 }
+ 
+                 segment["temperature"] = params.temperature;
+diff --git a/src/whisper.cpp b/src/whisper.cpp
+index 2f356da..f49d5fd 100644
+--- a/src/whisper.cpp
++++ b/src/whisper.cpp
+@@ -6881,6 +6881,9 @@ int whisper_full_with_state(
+     }
+ 
+     // TAGS: WHISPER_DECODER_INIT
++    // Re-seed decoder 0 for deterministic inference when a whisper_state is reused.
++    state->decoders[0].rng = std::mt19937(0);
++
+     for (int j = 1; j < n_decoders; j++) {
+         auto & decoder = state->decoders[j];
+ 

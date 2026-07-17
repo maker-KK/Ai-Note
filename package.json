@@ -1,0 +1,10 @@
+{
+  "name": "whisper-recorder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Node helpers for whisper-recorder. The Python FastAPI app calls services/codex_runner.mjs to invoke @openai/codex-sdk for meeting summarization.",
+  "type": "module",
+  "dependencies": {
+    "@openai/codex-sdk": "^0.144.1"
+  }
+}

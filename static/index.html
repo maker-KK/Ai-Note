@@ -1,0 +1,1515 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>회의록 자동 기록</title>
+<style>
+  :root {
+    --bg: #0e0e11;
+    --panel: #16161c;
+    --panel-2: #1d1d25;
+    --text: #e6e6e6;
+    --muted: #8a8a99;
+    --border: #262633;
+    --accent: #4f46e5;
+    --accent-hover: #6366f1;
+    --ok: #10b981;
+    --warn: #f59e0b;
+    --err: #ef4444;
+    --rec: #ef4444;
+    --rec-glow: rgba(239,68,68,0.25);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Pretendard", "Segoe UI", sans-serif; font-size: 15px; line-height: 1.55; }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 48px 24px 96px; }
+  h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 6px; }
+  .subtitle { color: var(--muted); margin: 0 0 32px; font-size: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 18px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; font-weight: 500; }
+  input[type="text"], input[type="date"], select, textarea {
+    width: 100%; background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 10px 12px; font-size: 14px; font-family: inherit; outline: none;
+    transition: border-color 0.15s;
+  }
+  input[type="text"]:focus, input[type="date"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  textarea { resize: vertical; min-height: 70px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+  .field { margin-bottom: 14px; }
+
+  /* Tabs */
+  .tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+  .tab {
+    padding: 10px 20px; font-size: 14px; font-weight: 600; cursor: pointer;
+    color: var(--muted); border-bottom: 2px solid transparent; transition: all 0.15s;
+    background: none; border-top: none; border-left: none; border-right: none;
+    font-family: inherit;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* File drop */
+  .drop {
+    border: 2px dashed var(--border); border-radius: 14px; padding: 40px 20px; text-align: center;
+    background: var(--panel); cursor: pointer; transition: border-color 0.15s, background 0.15s;
+  }
+  .drop:hover, .drop.drag { border-color: var(--accent); background: #1a1a24; }
+  .drop-ico { font-size: 32px; margin-bottom: 8px; }
+  .drop-hint { color: var(--muted); font-size: 13px; margin-top: 4px; }
+
+  .file-info { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; margin-top: 12px; }
+  .file-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 420px; }
+  .file-size { color: var(--muted); font-size: 13px; margin-right: 12px; }
+
+  /* Recorder */
+  .recorder { text-align: center; padding: 24px 20px; }
+  .rec-status { font-size: 14px; color: var(--muted); margin-bottom: 16px; min-height: 22px; }
+  .rec-timer { font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.04em; margin-bottom: 8px; color: var(--text); }
+  .rec-timer.recording { color: var(--rec); }
+
+  /* Waveform */
+  .waveform-wrap { height: 64px; margin-bottom: 20px; border-radius: 8px; overflow: hidden; background: var(--panel-2); }
+  .waveform-wrap canvas { width: 100%; height: 100%; display: block; }
+
+  .rec-controls { display: flex; gap: 12px; justify-content: center; align-items: center; }
+  .rec-btn {
+    width: 64px; height: 64px; border-radius: 50%; border: none; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 24px; transition: all 0.2s; position: relative;
+  }
+  .rec-btn-main {
+    background: var(--rec); color: white;
+    box-shadow: 0 0 0 0 var(--rec-glow);
+  }
+  .rec-btn-main:hover { transform: scale(1.05); }
+  .rec-btn-main.recording {
+    animation: pulse-glow 1.5s ease-in-out infinite;
+  }
+  @keyframes pulse-glow {
+    0%, 100% { box-shadow: 0 0 0 0 var(--rec-glow); }
+    50% { box-shadow: 0 0 0 16px var(--rec-glow); }
+  }
+  .rec-btn-secondary {
+    width: 48px; height: 48px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+  }
+  .rec-btn-secondary:hover { background: var(--border); color: var(--text); }
+  .rec-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  .rec-result { margin-top: 16px; }
+  .rec-audio { width: 100%; margin-top: 8px; border-radius: 8px; }
+
+  /* No mic */
+  .no-mic { padding: 16px; text-align: center; color: var(--muted); font-size: 13px; }
+  .no-mic-ico { font-size: 28px; margin-bottom: 4px; }
+
+  /* Input source picker */
+  .rec-source { padding: 4px 0 16px; text-align: center; }
+  .rec-source > .src-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; letter-spacing: 0.05em; text-transform: uppercase; }
+  .src-options { display: inline-flex; gap: 6px; background: var(--panel-2); padding: 4px; border-radius: 10px; border: 1px solid var(--border); }
+  .src-options label { display: inline-flex; align-items: center; cursor: pointer; padding: 6px 14px; border-radius: 7px; font-size: 13px; color: var(--muted); transition: all 0.15s; user-select: none; }
+  .src-options label:hover { color: var(--text); }
+  .src-options input[type="radio"] { display: none; }
+  .src-options input[type="radio"]:checked + span { color: var(--text); }
+  .src-options label:has(input:checked) { background: var(--accent); }
+  .src-options label:has(input:checked) span { color: white; }
+  .rec-device { margin-top: 10px; max-width: 340px; margin-left: auto; margin-right: auto; }
+  .rec-device select { font-size: 13px; padding: 8px 10px; }
+  .src-hint { margin: 10px auto 0; max-width: 460px; font-size: 12px; color: var(--muted); padding: 10px 12px; background: var(--panel-2); border-radius: 8px; border: 1px solid var(--border); text-align: left; line-height: 1.5; }
+  .src-hint b { color: var(--text); }
+
+  /* Silence warning badge */
+  .rec-level { font-size: 12px; color: var(--muted); margin-top: 4px; min-height: 18px; font-variant-numeric: tabular-nums; }
+  .rec-level.silent { color: var(--err); font-weight: 600; }
+  .rec-level.good { color: var(--ok); }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--accent); color: white; border: none; border-radius: 10px;
+    padding: 12px 20px; font-size: 15px; font-weight: 600; cursor: pointer;
+    transition: background 0.15s; font-family: inherit;
+  }
+  .btn:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-ghost { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+  .btn-ghost:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+  .btn-wide { width: 100%; margin-top: 8px; }
+
+  /* Progress */
+  .steps { list-style: none; padding: 0; margin: 0; }
+  .step { display: flex; align-items: center; padding: 10px 0; gap: 12px; color: var(--muted); transition: color 0.2s; }
+  .step.active { color: var(--text); }
+  .step.done { color: var(--ok); }
+  .step.err  { color: var(--err); }
+  .step-box { width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid currentColor; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; flex-shrink: 0; }
+  .step.done .step-box { background: var(--ok); color: white; border-color: var(--ok); }
+  .step.err  .step-box { background: var(--err); color: white; border-color: var(--err); }
+  .step.active .step-box { border-color: var(--accent); }
+  .spinner { width: 14px; height: 14px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .message { font-size: 13px; color: var(--muted); min-height: 20px; margin-top: 6px; }
+  .message.err { color: var(--err); }
+  .result-title { font-size: 17px; font-weight: 600; margin-bottom: 8px; }
+  .result-meta { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .warn { background: #3a2f14; border: 1px solid #7a5a1d; color: #f0c46a; border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-top: 10px; }
+
+  .hidden { display: none !important; }
+
+  /* Status badges row (Codex login + mic mute) */
+  .badges-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 24px; align-items: center; }
+  .codex-badge, .calendar-badge, .transcription-badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 12px; font-size: 13px; color: var(--muted);
+  }
+  .mic-badge {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 12px; font-size: 13px; color: var(--muted);
+    font-family: inherit; cursor: pointer; transition: background 0.15s, border-color 0.15s;
+  }
+  .mic-badge:hover:not(:disabled) { background: var(--border); border-color: var(--accent); }
+  .mic-badge:disabled { cursor: not-allowed; opacity: 0.55; }
+  .mic-badge .codex-lamp.muted { background: var(--err); box-shadow: 0 0 8px rgba(239,68,68,0.55); }
+  .mic-badge .codex-lamp.live { background: var(--ok); box-shadow: 0 0 8px rgba(16,185,129,0.55); }
+  .mic-volume {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 12px; font-size: 13px; color: var(--muted);
+  }
+  .mic-volume label { margin: 0; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .mic-volume input[type="range"] { width: 110px; accent-color: var(--accent); }
+  .mic-volume span { min-width: 38px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); }
+  .mic-volume.disabled { opacity: 0.55; }
+  .codex-lamp {
+    width: 10px; height: 10px; border-radius: 50%; background: #555; flex-shrink: 0;
+    box-shadow: 0 0 0 0 transparent; transition: background 0.2s, box-shadow 0.3s;
+  }
+  .codex-lamp.ok { background: var(--ok); box-shadow: 0 0 8px rgba(16,185,129,0.55); }
+  .codex-lamp.err { background: var(--err); box-shadow: 0 0 8px rgba(239,68,68,0.55); }
+  .codex-lamp.pending { background: var(--warn); animation: codex-pulse 1.2s ease-in-out infinite; }
+  @keyframes codex-pulse { 0%,100% { opacity: 0.4; } 50% { opacity: 1; } }
+  .codex-text { font-weight: 500; }
+  .codex-text.ok { color: var(--ok); }
+  .codex-text.err { color: var(--err); }
+  .codex-login-btn {
+    background: var(--accent); color: white; border: none; border-radius: 999px;
+    padding: 4px 12px; font-size: 12px; font-weight: 600; cursor: pointer; margin-left: 4px;
+    font-family: inherit;
+  }
+  .codex-login-btn:hover:not(:disabled) { background: var(--accent-hover); }
+  .codex-login-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .calendar-event {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; color: var(--muted); font-size: 13px; margin-bottom: 14px;
+  }
+  .calendar-event strong { color: var(--text); font-weight: 600; }
+  .calendar-event a { color: var(--accent-hover); text-decoration: none; }
+  .calendar-event a:hover { text-decoration: underline; }
+  .transcription-settings {
+    margin: 18px 0 12px; padding: 16px 0;
+    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  }
+  .tx-options {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%;
+  }
+  .tx-options label { justify-content: center; min-width: 0; margin: 0; }
+  .tx-action-row {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; flex-wrap: wrap;
+  }
+  .tx-check {
+    display: inline-flex; align-items: center; gap: 8px;
+    margin: 0; color: var(--text); cursor: pointer;
+  }
+  .tx-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .tx-check span { color: var(--muted); font-size: 13px; }
+  .tx-metric, .benchmark-message {
+    min-height: 19px; margin-top: 10px; color: var(--muted);
+    font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .benchmark-message.err { color: var(--err); }
+  @media (max-width: 560px) {
+    .wrap { padding: 28px 14px 72px; }
+    .row { grid-template-columns: 1fr; }
+    .tx-action-row { align-items: stretch; }
+    .tx-action-row .btn { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>회의록 자동 기록</h1>
+  <p class="subtitle">음성 녹음 또는 파일 업로드 → 전사 → 요약 → Notion 기록</p>
+
+  <div class="badges-row">
+    <div class="codex-badge" id="codexBadge" title="Codex SDK 로그인 상태">
+      <span class="codex-lamp pending" id="codexLamp"></span>
+      <span class="codex-text" id="codexText">Codex 상태 확인 중…</span>
+      <button class="codex-login-btn hidden" id="codexLoginBtn" type="button">Codex 로그인</button>
+    </div>
+    <button class="mic-badge" id="micBadge" type="button" title="클릭하면 시스템 마이크 음소거를 토글합니다" disabled>
+      <span class="codex-lamp pending" id="micLamp"></span>
+      <span class="codex-text" id="micText">마이크 상태 확인 중…</span>
+    </button>
+    <div class="mic-volume disabled" id="micVolumeWrap" title="Windows 기본 입력 마이크 볼륨">
+      <label for="micVolume">입력 볼륨</label>
+      <input id="micVolume" type="range" min="0" max="100" step="1" value="0" disabled />
+      <span id="micVolumeValue">--%</span>
+    </div>
+    <div class="calendar-badge" id="calendarBadge" title="Google Calendar 연결 상태">
+      <span class="codex-lamp pending" id="calendarLamp"></span>
+      <span class="codex-text" id="calendarText">Google Calendar 상태 확인 중…</span>
+      <button class="codex-login-btn hidden" id="calendarLoginBtn" type="button">Google 연결</button>
+    </div>
+    <div class="transcription-badge" id="transcriptionBadge" title="로컬 Whisper 전사 상태">
+      <span class="codex-lamp pending" id="transcriptionLamp"></span>
+      <span class="codex-text" id="transcriptionText">전사 상태 확인 중…</span>
+    </div>
+  </div>
+
+  <!-- Input mode card -->
+  <div class="card" id="inputCard">
+    <div class="tabs">
+      <button class="tab active" data-tab="record">녹음</button>
+      <button class="tab" data-tab="upload">파일 업로드</button>
+    </div>
+
+    <!-- Record panel -->
+    <div class="tab-panel active" id="panel-record">
+      <div id="noMic" class="no-mic hidden">
+        <div class="no-mic-ico">🔇</div>
+        <div>마이크 권한이 차단되어 있습니다 — "마이크" 모드는 사용 불가. 시스템 오디오 모드는 가능합니다.</div>
+      </div>
+      <div id="recUI" class="recorder">
+        <div class="rec-source">
+          <div class="src-label">입력 소스</div>
+          <div class="src-options">
+            <label><input type="radio" name="recSource" value="system" checked /><span>🖥️ 시스템</span></label>
+            <label><input type="radio" name="recSource" value="mic" /><span>🎤 마이크</span></label>
+            <label><input type="radio" name="recSource" value="mix" /><span>🎙️ 믹스</span></label>
+          </div>
+          <div id="micDeviceWrap" class="rec-device hidden">
+            <label for="micDevice">마이크 장치</label>
+            <select id="micDevice"></select>
+          </div>
+          <div id="sourceHint" class="src-hint hidden"></div>
+        </div>
+        <div class="rec-status" id="recStatus">녹음 대기</div>
+        <div class="rec-timer" id="recTimer">00:00</div>
+        <div class="waveform-wrap"><canvas id="waveCanvas"></canvas></div>
+        <div class="rec-level" id="recLevel"></div>
+        <div class="rec-controls">
+          <button class="rec-btn rec-btn-secondary" id="recPause" disabled title="일시정지">⏸</button>
+          <button class="rec-btn rec-btn-main" id="recToggle" title="녹음 시작">⏺</button>
+          <button class="rec-btn rec-btn-secondary" id="recDiscard" disabled title="삭제">🗑</button>
+        </div>
+        <div id="recResult" class="rec-result hidden">
+          <audio id="recAudio" class="rec-audio" controls></audio>
+        </div>
+      </div>
+    </div>
+
+    <!-- Upload panel -->
+    <div class="tab-panel" id="panel-upload">
+      <div id="drop" class="drop">
+        <div class="drop-ico">📁</div>
+        <div>파일을 끌어놓거나 클릭해서 선택</div>
+        <div class="drop-hint">mp3 · wav · m4a · mp4 · ogg · flac · webm · aac</div>
+        <input id="file" type="file" accept=".mp3,.wav,.m4a,.mp4,.ogg,.flac,.webm,.aac" style="display:none" />
+      </div>
+      <div id="fileInfo" class="file-info hidden">
+        <div>
+          <span class="file-name" id="fileName"></span>
+        </div>
+        <div>
+          <span class="file-size" id="fileSize"></span>
+          <button class="btn btn-ghost" id="clearFile">취소</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Meta -->
+  <div class="card">
+    <div class="row">
+      <div>
+        <label>회의 일자</label>
+        <input type="date" id="meetingDate" />
+      </div>
+      <div>
+        <label>프로젝트</label>
+        <select id="project">
+          <option value="영업1팀">영업1팀</option>
+          <option value="OPENCLAW">OPENCLAW</option>
+          <option value="회의록자동화" selected>회의록자동화</option>
+          <option value="기타">기타</option>
+        </select>
+      </div>
+    </div>
+    <div class="calendar-event hidden" id="calendarEventBox"></div>
+    <div class="field">
+      <label>참석자 (콤마 구분)</label>
+      <input type="text" id="participants" placeholder="홍길동, 김대리, 이과장" />
+    </div>
+    <div class="field">
+      <label>회의 중 메모 (선택)</label>
+      <textarea id="meetingNote" placeholder="녹음 중 기억해둘 내용, 강조할 결정, 따로 남길 코멘트"></textarea>
+    </div>
+    <div class="field">
+      <label>용어집 (선택)</label>
+      <textarea id="glossary" placeholder="고유명사·약어·제품명 등 사전 힌트"></textarea>
+    </div>
+    <div class="field">
+      <label>기존 Notion 페이지 ID (선택; 비우면 새 페이지 생성)</label>
+      <input type="text" id="pageId" placeholder="32자 해시 또는 하이픈 포함 UUID" />
+    </div>
+    <div class="transcription-settings">
+      <div class="field">
+        <label>전사 모드</label>
+        <div class="src-options tx-options" role="radiogroup" aria-label="전사 모드">
+          <label><input type="radio" name="transcriptionProfile" value="fast" /><span>빠름</span></label>
+          <label><input type="radio" name="transcriptionProfile" value="balanced" checked /><span>균형</span></label>
+          <label><input type="radio" name="transcriptionProfile" value="quality" /><span>품질</span></label>
+        </div>
+      </div>
+      <div class="tx-action-row">
+        <label class="tx-check" title="노이즈가 큰 음성에만 사용합니다. 처리 시간이 늘어날 수 있습니다.">
+          <input id="enhanceAudio" type="checkbox" />
+          <span>음질 보정</span>
+        </label>
+        <button class="btn btn-ghost" id="benchmarkBtn" type="button" disabled>성능 벤치마크</button>
+      </div>
+      <div class="tx-metric" id="lastTranscriptionMetric">최근 전사 기록 없음</div>
+      <div class="benchmark-message" id="benchmarkMessage"></div>
+    </div>
+    <button class="btn btn-wide" id="submit" disabled>처리 시작</button>
+  </div>
+
+  <!-- Progress -->
+  <div id="progressCard" class="card hidden">
+    <ul class="steps" id="steps">
+      <li class="step" data-stage="transcribing"><span class="step-box"></span><span>전사</span></li>
+      <li class="step" data-stage="summarizing"><span class="step-box"></span><span>요약</span></li>
+      <li class="step" data-stage="writing_notion"><span class="step-box"></span><span>Notion 기록</span></li>
+      <li class="step" data-stage="creating_tasks"><span class="step-box"></span><span>Action Items 생성</span></li>
+      <li class="step" data-stage="preparing_loop"><span class="step-box"></span><span>Loop 초안</span></li>
+      <li class="step" data-stage="updating_calendar"><span class="step-box"></span><span>Calendar 링크(선택)</span></li>
+    </ul>
+    <div id="message" class="message"></div>
+  </div>
+
+  <!-- Result -->
+  <div id="resultCard" class="card hidden">
+    <div class="result-title" id="resultTitle"></div>
+    <div class="result-meta" id="resultMeta"></div>
+    <a id="notionLink" class="btn" href="#" target="_blank" rel="noopener">Notion에서 열기</a>
+    <div id="warnBox"></div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const submitBtn = $("submit");
+const progressCard = $("progressCard");
+const resultCard = $("resultCard");
+const msg = $("message");
+const stepEls = document.querySelectorAll(".step");
+
+// ── Codex login status indicator ──
+const codexLamp = $("codexLamp");
+const codexText = $("codexText");
+const codexLoginBtn = $("codexLoginBtn");
+let codexPollTimer = null;
+
+function setCodexLamp(state, text) {
+  codexLamp.classList.remove("ok", "err", "pending");
+  codexText.classList.remove("ok", "err");
+  if (state === "ok") {
+    codexLamp.classList.add("ok");
+    codexText.classList.add("ok");
+  } else if (state === "err") {
+    codexLamp.classList.add("err");
+    codexText.classList.add("err");
+  } else {
+    codexLamp.classList.add("pending");
+  }
+  if (text !== undefined) codexText.textContent = text;
+}
+
+async function refreshCodexStatus() {
+  try {
+    const resp = await fetch("/api/codex/status", { cache: "no-store" });
+    if (!resp.ok) throw new Error("status " + resp.status);
+    const data = await resp.json();
+    if (data.logged_in) {
+      setCodexLamp("ok", "Codex 연결됨");
+      codexLoginBtn.classList.add("hidden");
+      stopCodexPolling();
+    } else if (data.login_in_progress) {
+      setCodexLamp("pending", "Codex 로그인 진행 중… 브라우저에서 인증을 완료해주세요");
+      codexLoginBtn.disabled = true;
+      codexLoginBtn.classList.remove("hidden");
+      codexLoginBtn.textContent = "인증 대기…";
+    } else if (data.available === false) {
+      setCodexLamp("err", data.label || "Codex CLI 없음");
+      codexLoginBtn.classList.add("hidden");
+      stopCodexPolling();
+    } else {
+      setCodexLamp("err", "Codex 로그인 필요");
+      codexLoginBtn.disabled = false;
+      codexLoginBtn.textContent = "Codex 로그인";
+      codexLoginBtn.classList.remove("hidden");
+    }
+  } catch (e) {
+    setCodexLamp("err", "Codex 상태 확인 실패: " + (e.message || e));
+  }
+}
+
+function startCodexPolling(intervalMs = 3000) {
+  stopCodexPolling();
+  codexPollTimer = setInterval(refreshCodexStatus, intervalMs);
+}
+function stopCodexPolling() {
+  if (codexPollTimer) {
+    clearInterval(codexPollTimer);
+    codexPollTimer = null;
+  }
+}
+
+codexLoginBtn.addEventListener("click", async () => {
+  codexLoginBtn.disabled = true;
+  codexLoginBtn.textContent = "시작 중…";
+  try {
+    const resp = await fetch("/api/codex/login", { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || ("HTTP " + resp.status));
+    setCodexLamp("pending", data.message || "Codex 로그인 진행 중…");
+    codexLoginBtn.textContent = "인증 대기…";
+    startCodexPolling(2000);
+  } catch (e) {
+    setCodexLamp("err", "로그인 시작 실패: " + (e.message || e));
+    codexLoginBtn.disabled = false;
+    codexLoginBtn.textContent = "Codex 로그인";
+  }
+});
+
+refreshCodexStatus();
+// Re-check when the tab regains focus (catches login completion done in another tab)
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshCodexStatus();
+});
+
+// ── System microphone mute toggle (Windows IAudioEndpointVolume via pycaw) ──
+const micBadge = $("micBadge");
+const micLamp = $("micLamp");
+const micText = $("micText");
+const micVolumeWrap = $("micVolumeWrap");
+const micVolume = $("micVolume");
+const micVolumeValue = $("micVolumeValue");
+let micVolumeEditing = false;
+
+function setMicVolumeUI(percent, disabled) {
+  const rounded = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+  if (!micVolumeEditing) micVolume.value = String(rounded);
+  micVolumeValue.textContent = `${rounded}%`;
+  micVolume.disabled = !!disabled;
+  micVolumeWrap.classList.toggle("disabled", !!disabled);
+}
+
+function applyMicState(data) {
+  micLamp.classList.remove("pending", "muted", "live");
+  if (!data || !data.available) {
+    micLamp.classList.add("pending");
+    micText.textContent = "마이크 제어 불가" + (data && data.error ? ` (${data.error.slice(0,60)})` : "");
+    micBadge.disabled = true;
+    micBadge.title = "Windows 마이크 제어가 불가합니다";
+    setMicVolumeUI(0, true);
+    return;
+  }
+  micBadge.disabled = false;
+  setMicVolumeUI((data.volume ?? 0) * 100, false);
+  const namePart = data.name ? ` · ${data.name}` : "";
+  if (data.muted) {
+    micLamp.classList.add("muted");
+    micText.textContent = `🔇 마이크 음소거${namePart}`;
+    micBadge.title = "클릭하면 마이크 음소거를 해제합니다";
+  } else {
+    micLamp.classList.add("live");
+    const vol = Math.round((data.volume ?? 0) * 100);
+    micText.textContent = `🎤 마이크 ON · ${vol}%${namePart}`;
+    micBadge.title = "클릭하면 마이크를 음소거합니다";
+  }
+}
+
+async function refreshMicState() {
+  try {
+    const resp = await fetch("/api/mic/state", { cache: "no-store" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    applyMicState(await resp.json());
+  } catch (e) {
+    applyMicState({ available: false, error: e.message || String(e) });
+  }
+}
+
+micBadge.addEventListener("click", async () => {
+  if (micBadge.disabled) return;
+  micBadge.disabled = true;
+  const prevText = micText.textContent;
+  micText.textContent = "전환 중…";
+  try {
+    const resp = await fetch("/api/mic/toggle", { method: "POST" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    applyMicState(await resp.json());
+  } catch (e) {
+    applyMicState({ available: false, error: e.message || String(e) });
+  }
+});
+
+micVolume.addEventListener("input", () => {
+  micVolumeEditing = true;
+  micVolumeValue.textContent = `${micVolume.value}%`;
+});
+
+micVolume.addEventListener("change", async () => {
+  const volume = Math.max(0, Math.min(100, Number(micVolume.value) || 0)) / 100;
+  micVolume.disabled = true;
+  try {
+    const resp = await fetch("/api/mic/volume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ volume }),
+    });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      throw new Error(data.detail || ("HTTP " + resp.status));
+    }
+    micVolumeEditing = false;
+    applyMicState(await resp.json());
+  } catch (e) {
+    micVolumeEditing = false;
+    applyMicState({ available: false, error: e.message || String(e) });
+  }
+});
+
+refreshMicState();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshMicState();
+});
+
+// ── Google Calendar status + current meeting auto-fill ──
+const calendarLamp = $("calendarLamp");
+const calendarText = $("calendarText");
+const calendarLoginBtn = $("calendarLoginBtn");
+const calendarEventBox = $("calendarEventBox");
+let calendarPollTimer = null;
+let selectedCalendarEvent = null;
+let calendarPriorContext = "";
+
+function setCalendarLamp(state, text) {
+  calendarLamp.classList.remove("ok", "err", "pending");
+  calendarText.classList.remove("ok", "err");
+  if (state === "ok") {
+    calendarLamp.classList.add("ok");
+    calendarText.classList.add("ok");
+  } else if (state === "err") {
+    calendarLamp.classList.add("err");
+    calendarText.classList.add("err");
+  } else {
+    calendarLamp.classList.add("pending");
+  }
+  if (text !== undefined) calendarText.textContent = text;
+}
+
+function startCalendarPolling(intervalMs = 3000) {
+  stopCalendarPolling();
+  calendarPollTimer = setInterval(refreshCalendarStatus, intervalMs);
+}
+function stopCalendarPolling() {
+  if (calendarPollTimer) {
+    clearInterval(calendarPollTimer);
+    calendarPollTimer = null;
+  }
+}
+
+function setCalendarEvent(event, reason) {
+  selectedCalendarEvent = event || null;
+  calendarPriorContext = event?.prior_context || "";
+  if (!event) {
+    calendarEventBox.classList.add("hidden");
+    calendarEventBox.innerHTML = "";
+    return;
+  }
+
+  if (event.date) $("meetingDate").value = event.date;
+  if (event.participants && event.participants.length) {
+    $("participants").value = event.participants.join(", ");
+  }
+
+  const projectSel = $("project");
+  const title = event.title || "";
+  const matched = Array.from(projectSel.options).find(opt => title.includes(opt.value));
+  projectSel.value = matched ? matched.value : "기타";
+
+  const reasonText = reason === "current" ? "현재 회의" : "다음 회의";
+  const link = event.html_link ? ` · <a href="${event.html_link}" target="_blank" rel="noopener">Calendar에서 열기</a>` : "";
+  const timeText = event.start_label ? ` · ${event.start_label}` : "";
+  calendarEventBox.innerHTML = `<strong>${reasonText}</strong>: ${escapeHtml(title)}${timeText}${link}`;
+  calendarEventBox.classList.remove("hidden");
+}
+
+function escapeHtml(text) {
+  const div = document.createElement("div");
+  div.textContent = text || "";
+  return div.innerHTML;
+}
+
+async function fetchCurrentCalendarEvent() {
+  try {
+    const resp = await fetch("/api/calendar/current", { cache: "no-store" });
+    if (!resp.ok) {
+      const data = await resp.json().catch(() => ({}));
+      throw new Error(data.detail || ("HTTP " + resp.status));
+    }
+    const data = await resp.json();
+    if (data.event) {
+      setCalendarEvent(data.event, data.reason);
+      setCalendarLamp("ok", "Google Calendar 연결됨");
+    } else {
+      setCalendarEvent(null, "");
+      setCalendarLamp("ok", "Google Calendar 연결됨 · 가까운 회의 없음");
+    }
+  } catch (e) {
+    setCalendarEvent(null, "");
+    setCalendarLamp("err", "Calendar 일정 조회 실패");
+  }
+}
+
+async function refreshCalendarStatus() {
+  try {
+    const resp = await fetch("/api/calendar/status", { cache: "no-store" });
+    if (!resp.ok) throw new Error("status " + resp.status);
+    const data = await resp.json();
+    if (data.logged_in) {
+      calendarLoginBtn.classList.add("hidden");
+      stopCalendarPolling();
+      setCalendarLamp("ok", "Google Calendar 연결됨");
+      await fetchCurrentCalendarEvent();
+    } else if (data.login_in_progress) {
+      setCalendarLamp("pending", "Google 로그인 진행 중…");
+      calendarLoginBtn.disabled = true;
+      calendarLoginBtn.textContent = "인증 대기…";
+      calendarLoginBtn.classList.remove("hidden");
+      startCalendarPolling(2500);
+    } else if (data.configured === false) {
+      setCalendarLamp("pending", data.label || "Google 설정 필요");
+      calendarLoginBtn.classList.add("hidden");
+      setCalendarEvent(null, "");
+    } else if (data.available === false) {
+      setCalendarLamp("err", data.label || "Google 패키지 필요");
+      calendarLoginBtn.classList.add("hidden");
+      setCalendarEvent(null, "");
+    } else {
+      setCalendarLamp("err", "Google Calendar 로그인 필요");
+      calendarLoginBtn.disabled = false;
+      calendarLoginBtn.textContent = "Google 연결";
+      calendarLoginBtn.classList.remove("hidden");
+      setCalendarEvent(null, "");
+    }
+  } catch (e) {
+    setCalendarLamp("err", "Calendar 상태 확인 실패");
+    setCalendarEvent(null, "");
+  }
+}
+
+calendarLoginBtn.addEventListener("click", async () => {
+  calendarLoginBtn.disabled = true;
+  calendarLoginBtn.textContent = "시작 중…";
+  try {
+    const resp = await fetch("/api/calendar/login", { method: "POST" });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.detail || ("HTTP " + resp.status));
+    setCalendarLamp("pending", data.message || "Google 로그인 진행 중…");
+    calendarLoginBtn.textContent = "인증 대기…";
+    startCalendarPolling(2500);
+  } catch (e) {
+    setCalendarLamp("err", "Google 연결 시작 실패");
+    calendarLoginBtn.disabled = false;
+    calendarLoginBtn.textContent = "Google 연결";
+  }
+});
+
+refreshCalendarStatus();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshCalendarStatus();
+});
+
+let currentFile = null;   // File or Blob ready for upload
+let activeTab = "record";
+let benchmarkRunning = false;
+
+const transcriptionLamp = $("transcriptionLamp");
+const transcriptionText = $("transcriptionText");
+const lastTranscriptionMetric = $("lastTranscriptionMetric");
+const benchmarkBtn = $("benchmarkBtn");
+const benchmarkMessage = $("benchmarkMessage");
+
+function transcriptionBackendLabel(backend) {
+  if (backend === "whisper_cpp_vulkan") return "Vulkan";
+  if (backend === "whisper_cpp_cpu") return "CPU";
+  if (backend === "whisper_cpp_cli") return "CLI";
+  return "전사 대기";
+}
+
+function transcriptionModelLabel(model) {
+  const value = String(model || "").toLowerCase();
+  if (value.includes("q5")) return "Turbo Q5";
+  if (value.includes("large-v3-turbo")) return "Turbo";
+  if (value.includes("large-v3")) return "Large v3";
+  return model || "모델 미확인";
+}
+
+function metricDuration(seconds) {
+  const value = Number(seconds);
+  if (!Number.isFinite(value)) return "?";
+  if (value < 60) return `${value.toFixed(1)}초`;
+  const minutes = Math.floor(value / 60);
+  const remainder = Math.round(value % 60);
+  return `${minutes}분 ${remainder}초`;
+}
+
+async function refreshTranscriptionStatus() {
+  transcriptionLamp.classList.remove("ok", "err", "pending");
+  try {
+    const resp = await fetch("/api/transcription/status", { cache: "no-store" });
+    if (!resp.ok) throw new Error("status " + resp.status);
+    const data = await resp.json();
+    const backend = transcriptionBackendLabel(data.backend);
+    const model = transcriptionModelLabel(data.model);
+    const threads = Number.isFinite(Number(data.threads)) ? ` · ${data.threads} threads` : "";
+    const measured = data.benchmark?.cached ? "" : " · 자동 선택 미측정";
+    transcriptionText.textContent = `${backend} · ${model}${threads}${measured}`;
+    transcriptionLamp.classList.add(data.backend ? "ok" : "pending");
+
+    const last = data.last_job;
+    if (last && Number.isFinite(Number(last.rtf))) {
+      lastTranscriptionMetric.textContent =
+        `최근: ${metricDuration(last.audio_duration_sec)} 오디오 → ` +
+        `${metricDuration(last.total_sec)}, RTF ${Number(last.rtf).toFixed(3)}`;
+    } else {
+      lastTranscriptionMetric.textContent = "최근 전사 기록 없음";
+    }
+  } catch (e) {
+    transcriptionLamp.classList.add("err");
+    transcriptionText.textContent = "전사 상태 확인 실패";
+  }
+}
+
+refreshTranscriptionStatus();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) refreshTranscriptionStatus();
+});
+
+// ── Date default ──
+$("meetingDate").value = new Date().toISOString().slice(0, 10);
+
+// ── Tabs ──
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+    tab.classList.add("active");
+    const id = tab.dataset.tab;
+    $("panel-" + id).classList.add("active");
+    activeTab = id;
+    updateSubmitState();
+  });
+});
+
+// ── Util ──
+function fmtSize(n) {
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1024 / 1024).toFixed(1) + " MB";
+}
+function fmtTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+}
+
+function updateSubmitState() {
+  submitBtn.disabled = !currentFile;
+  benchmarkBtn.disabled = !currentFile || benchmarkRunning;
+}
+
+benchmarkBtn.addEventListener("click", async () => {
+  if (!currentFile || benchmarkRunning) return;
+  benchmarkRunning = true;
+  updateSubmitState();
+  benchmarkMessage.classList.remove("err");
+  benchmarkMessage.textContent = "벤치마크 파일 업로드 중...";
+
+  const fd = new FormData();
+  fd.append("file", currentFile);
+  fd.append("glossary", $("glossary").value);
+  fd.append("runs", "2");
+  fd.append("language", "ko");
+
+  let jobId;
+  try {
+    const resp = await fetch("/api/transcription/benchmark", { method: "POST", body: fd });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(err.detail || "벤치마크 시작 실패");
+    }
+    jobId = (await resp.json()).job_id;
+  } catch (e) {
+    benchmarkMessage.textContent = "벤치마크 오류: " + e.message;
+    benchmarkMessage.classList.add("err");
+    benchmarkRunning = false;
+    updateSubmitState();
+    return;
+  }
+
+  let completed = false;
+  const es = new EventSource(`/api/status/${jobId}`);
+  es.onmessage = (event) => {
+    const data = JSON.parse(event.data);
+    benchmarkMessage.textContent = data.message || "벤치마크 실행 중...";
+    if (data.error) {
+      completed = true;
+      benchmarkMessage.textContent = data.message || data.error;
+      benchmarkMessage.classList.add("err");
+      es.close();
+    } else if (data.stage === "done" && data.result) {
+      completed = true;
+      const selected = data.result.selected;
+      benchmarkMessage.textContent = selected
+        ? `선택 완료: ${selected.name} · RTF ${Number(selected.median_warm_rtf).toFixed(3)}`
+        : "품질 기준을 통과한 후보가 없습니다.";
+      es.close();
+      refreshTranscriptionStatus();
+    }
+    if (completed) {
+      benchmarkRunning = false;
+      updateSubmitState();
+    }
+  };
+  es.onerror = () => {
+    if (!completed) {
+      benchmarkMessage.textContent = "벤치마크 상태 연결이 끊겼습니다.";
+      benchmarkMessage.classList.add("err");
+      benchmarkRunning = false;
+      updateSubmitState();
+    }
+  };
+});
+
+// ── File Upload Tab ──
+const drop = $("drop");
+const fileInput = $("file");
+const fileInfo = $("fileInfo");
+
+function setUploadFile(f) {
+  currentFile = f;
+  if (!f) {
+    fileInfo.classList.add("hidden");
+    drop.classList.remove("hidden");
+    updateSubmitState();
+    fileInput.value = "";
+    return;
+  }
+  $("fileName").textContent = f.name;
+  $("fileSize").textContent = fmtSize(f.size);
+  fileInfo.classList.remove("hidden");
+  drop.classList.add("hidden");
+  updateSubmitState();
+}
+
+drop.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", (e) => {
+  if (e.target.files.length) setUploadFile(e.target.files[0]);
+});
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("drag"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("drag"));
+drop.addEventListener("drop", (e) => {
+  e.preventDefault(); drop.classList.remove("drag");
+  if (e.dataTransfer.files.length) setUploadFile(e.dataTransfer.files[0]);
+});
+$("clearFile").addEventListener("click", () => setUploadFile(null));
+
+// ── Recorder Tab ──
+const recToggle = $("recToggle");
+const recPause = $("recPause");
+const recDiscard = $("recDiscard");
+const recTimer = $("recTimer");
+const recStatus = $("recStatus");
+const recResult = $("recResult");
+const recAudio = $("recAudio");
+const recLevel = $("recLevel");
+const micDeviceWrap = $("micDeviceWrap");
+const micDeviceSel = $("micDevice");
+const sourceHint = $("sourceHint");
+const waveCanvas = $("waveCanvas");
+const canvasCtx = waveCanvas.getContext("2d");
+
+let mediaRecorder = null;
+let audioStream = null;
+let audioChunks = [];
+let recState = "idle";  // idle | recording | paused | done
+let recStartTime = 0;
+let recElapsed = 0;
+let timerRAF = null;
+let analyser = null;
+let audioCtx = null;
+let dataArray = null;
+let waveRAF = null;
+
+// Silence detection — cumulative RMS over the whole take, plus rolling window for live feedback.
+// We use the SAME analyser data that the waveform draws, so no extra cost.
+const SILENCE_DB = -55;   // below this = effectively silent
+const WARN_AFTER_SEC = 5; // wait this long before warning (gives user time to start talking)
+let silenceMetric = null;
+function resetSilenceMetric() {
+  silenceMetric = {
+    sumSq: 0,
+    samples: 0,
+    // rolling 1-second window
+    windowSumSq: 0,
+    windowSamples: 0,
+    windowStart: 0,
+  };
+}
+
+function dbFromRms(rms) {
+  return rms > 1e-7 ? 20 * Math.log10(rms) : -120;
+}
+
+function overallDb() {
+  if (!silenceMetric || silenceMetric.samples === 0) return -120;
+  return dbFromRms(Math.sqrt(silenceMetric.sumSq / silenceMetric.samples));
+}
+
+// Check mic availability — non-blocking (system audio mode works even if mic is denied)
+async function initMic() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach(t => t.stop());
+    $("noMic").classList.add("hidden");
+  } catch (e) {
+    $("noMic").classList.remove("hidden");
+  }
+  $("recUI").classList.remove("hidden");
+  // Enumerate after getUserMedia so device labels are populated (browsers hide labels pre-permission).
+  await populateMicDevices();
+  applySourceUI();
+}
+initMic();
+
+async function populateMicDevices() {
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const inputs = devices.filter(d => d.kind === "audioinput" && d.deviceId);
+    micDeviceSel.innerHTML = "";
+    if (inputs.length === 0) {
+      const opt = document.createElement("option");
+      opt.textContent = "(사용 가능한 마이크 없음)";
+      opt.disabled = true;
+      micDeviceSel.appendChild(opt);
+      return;
+    }
+    for (const d of inputs) {
+      const opt = document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `마이크 (${d.deviceId.slice(0, 6)}…)`;
+      micDeviceSel.appendChild(opt);
+    }
+  } catch (e) {
+    // ignore — enumerateDevices not available
+  }
+}
+
+// React to changes in input device list (e.g., user plugs in a headset)
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener("devicechange", () => populateMicDevices());
+}
+
+function applySourceUI() {
+  const source = document.querySelector('input[name="recSource"]:checked')?.value || "system";
+  if (source === "mic") {
+    micDeviceWrap.classList.remove("hidden");
+    sourceHint.classList.remove("hidden");
+    sourceHint.innerHTML = "💡 <b>마이크 모드</b>: 위에서 사용할 입력 장치를 선택하세요. 녹음 시작 후 파형과 dB 레벨로 입력 신호를 확인할 수 있습니다.";
+  } else if (source === "system") {
+    micDeviceWrap.classList.add("hidden");
+    sourceHint.classList.remove("hidden");
+    sourceHint.innerHTML = "💡 <b>시스템 오디오 모드</b>: 곧 나타나는 화면 공유 다이얼로그에서 <b>‘탭’ 또는 ‘창’</b>을 선택하고, 하단의 <b>‘오디오 공유’ 체크박스</b>를 반드시 켜주세요. ‘전체 화면’ 선택 시 오디오가 캡처되지 않습니다.";
+  } else {
+    micDeviceWrap.classList.remove("hidden");
+    sourceHint.classList.remove("hidden");
+    sourceHint.innerHTML = "💡 <b>믹스 모드</b>: 마이크 + 시스템 오디오 동시 캡처. 시스템 오디오는 ‘탭/창 + 오디오 공유 체크’ 필수.";
+  }
+}
+document.querySelectorAll('input[name="recSource"]').forEach(r => {
+  r.addEventListener("change", applySourceUI);
+});
+
+// Acquire audio stream based on selected source: mic / system / mix
+async function captureStream() {
+  const source = document.querySelector('input[name="recSource"]:checked')?.value || "system";
+
+  const selectedDeviceId = micDeviceSel.value || undefined;
+  const micAudio = { echoCancellation: true, noiseSuppression: true, sampleRate: 48000 };
+  if (selectedDeviceId) micAudio.deviceId = { exact: selectedDeviceId };
+  const micConstraints = { audio: micAudio };
+  // getDisplayMedia requires video:true on Chromium for system audio to be offered.
+  const dispOpts = { audio: true, video: { width: 320, height: 240, frameRate: 1 } };
+
+  if (source === "mic") {
+    const stream = await navigator.mediaDevices.getUserMedia(micConstraints);
+    // After permission, device labels may now be available — refresh the dropdown.
+    populateMicDevices();
+    return stream;
+  }
+
+  if (source === "system") {
+    const display = await navigator.mediaDevices.getDisplayMedia(dispOpts);
+    display.getVideoTracks().forEach(t => t.stop());
+    if (display.getAudioTracks().length === 0) {
+      display.getTracks().forEach(t => t.stop());
+      throw new Error("시스템 오디오가 공유되지 않았습니다. 화면 공유 다이얼로그에서 '시스템 오디오 공유' 옵션을 켜주세요. (Chrome/Edge: '탭' 공유 권장)");
+    }
+    return new MediaStream(display.getAudioTracks());
+  }
+
+  // mix
+  const mic = await navigator.mediaDevices.getUserMedia(micConstraints);
+  let display;
+  try {
+    display = await navigator.mediaDevices.getDisplayMedia(dispOpts);
+  } catch (e) {
+    mic.getTracks().forEach(t => t.stop());
+    throw e;
+  }
+  display.getVideoTracks().forEach(t => t.stop());
+  if (display.getAudioTracks().length === 0) {
+    mic.getTracks().forEach(t => t.stop());
+    display.getTracks().forEach(t => t.stop());
+    throw new Error("시스템 오디오가 공유되지 않았습니다. 믹스 모드는 시스템 오디오도 필요합니다.");
+  }
+  // Web Audio mixer
+  const mixCtx = new AudioContext();
+  const dest = mixCtx.createMediaStreamDestination();
+  mixCtx.createMediaStreamSource(mic).connect(dest);
+  mixCtx.createMediaStreamSource(display).connect(dest);
+  // Keep refs on the stream so we can clean up later
+  const mixed = dest.stream;
+  mixed._mixCtx = mixCtx;
+  mixed._sourceStreams = [mic, display];
+  return mixed;
+}
+
+function resizeCanvas() {
+  const wrap = waveCanvas.parentElement;
+  waveCanvas.width = wrap.clientWidth * (window.devicePixelRatio || 1);
+  waveCanvas.height = wrap.clientHeight * (window.devicePixelRatio || 1);
+}
+resizeCanvas();
+window.addEventListener("resize", resizeCanvas);
+
+function drawWaveform() {
+  if (!analyser) return;
+  waveRAF = requestAnimationFrame(drawWaveform);
+  analyser.getByteTimeDomainData(dataArray);
+
+  const w = waveCanvas.width;
+  const h = waveCanvas.height;
+  canvasCtx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--panel-2").trim();
+  canvasCtx.fillRect(0, 0, w, h);
+
+  canvasCtx.lineWidth = 2 * (window.devicePixelRatio || 1);
+  canvasCtx.strokeStyle = recState === "paused" ? "#8a8a99" : "#4f46e5";
+  canvasCtx.beginPath();
+
+  // Compute RMS over this frame's samples (8-bit time domain: center=128, range [-1, +1]).
+  let frameSumSq = 0;
+  const sliceWidth = w / dataArray.length;
+  let x = 0;
+  for (let i = 0; i < dataArray.length; i++) {
+    const v = (dataArray[i] - 128) / 128.0;
+    frameSumSq += v * v;
+    const yNorm = (dataArray[i] / 128.0);
+    const y = (yNorm * h) / 2;
+    if (i === 0) canvasCtx.moveTo(x, y);
+    else canvasCtx.lineTo(x, y);
+    x += sliceWidth;
+  }
+  canvasCtx.lineTo(w, h / 2);
+  canvasCtx.stroke();
+
+  if (recState === "recording" && silenceMetric) {
+    silenceMetric.sumSq += frameSumSq;
+    silenceMetric.samples += dataArray.length;
+    silenceMetric.windowSumSq += frameSumSq;
+    silenceMetric.windowSamples += dataArray.length;
+    // Slide window every ~500ms worth of samples (48000Hz / 2 = 24000)
+    if (silenceMetric.windowSamples >= 24000) {
+      const windowRms = Math.sqrt(silenceMetric.windowSumSq / silenceMetric.windowSamples);
+      const windowDb = dbFromRms(windowRms);
+      const elapsed = recElapsed + (performance.now() - recStartTime) / 1000;
+      let label = `입력 레벨: ${windowDb.toFixed(0)} dB`;
+      recLevel.classList.remove("silent", "good");
+      if (elapsed >= WARN_AFTER_SEC && windowDb < SILENCE_DB) {
+        label = `⚠️ 무음 감지: ${windowDb.toFixed(0)} dB — 마이크 입력 확인 필요`;
+        recLevel.classList.add("silent");
+      } else if (windowDb >= -40) {
+        recLevel.classList.add("good");
+      }
+      recLevel.textContent = label;
+      silenceMetric.windowSumSq = 0;
+      silenceMetric.windowSamples = 0;
+    }
+  }
+}
+
+function drawIdleWaveform() {
+  const w = waveCanvas.width;
+  const h = waveCanvas.height;
+  canvasCtx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--panel-2").trim();
+  canvasCtx.fillRect(0, 0, w, h);
+  canvasCtx.strokeStyle = "#262633";
+  canvasCtx.lineWidth = 1;
+  canvasCtx.beginPath();
+  canvasCtx.moveTo(0, h / 2);
+  canvasCtx.lineTo(w, h / 2);
+  canvasCtx.stroke();
+}
+drawIdleWaveform();
+
+function updateTimer() {
+  if (recState !== "recording") return;
+  const now = performance.now();
+  const total = recElapsed + (now - recStartTime) / 1000;
+  recTimer.textContent = fmtTime(total);
+  timerRAF = requestAnimationFrame(updateTimer);
+}
+
+async function startRecording() {
+  try {
+    audioStream = await captureStream();
+  } catch (e) {
+    recStatus.textContent = "녹음 시작 실패: " + (e.message || e);
+    recStatus.style.color = "var(--err)";
+    setTimeout(() => { recStatus.style.color = ""; recStatus.textContent = "녹음 대기"; }, 6000);
+    return;
+  }
+
+  // Set up analyser for waveform
+  audioCtx = new AudioContext();
+  const source = audioCtx.createMediaStreamSource(audioStream);
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 2048;
+  source.connect(analyser);
+  dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+  // Prefer webm/opus, fall back to whatever is available
+  const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+    ? "audio/webm;codecs=opus"
+    : MediaRecorder.isTypeSupported("audio/mp4")
+      ? "audio/mp4"
+      : "";
+
+  audioChunks = [];
+  mediaRecorder = new MediaRecorder(audioStream, mimeType ? { mimeType } : {});
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data.size > 0) audioChunks.push(e.data);
+  };
+  mediaRecorder.onstop = () => {
+    finishRecording();
+  };
+
+  resetSilenceMetric();
+  recLevel.textContent = "";
+  recLevel.classList.remove("silent", "good");
+
+  mediaRecorder.start(1000); // collect chunks every second
+  recState = "recording";
+  recStartTime = performance.now();
+  recElapsed = 0;
+
+  recToggle.textContent = "⏹";
+  recToggle.title = "녹음 중지";
+  recToggle.classList.add("recording");
+  recPause.disabled = false;
+  recDiscard.disabled = false;
+  recTimer.classList.add("recording");
+  recStatus.textContent = "녹음 중";
+  recResult.classList.add("hidden");
+
+  updateTimer();
+  drawWaveform();
+}
+
+function pauseRecording() {
+  if (recState === "recording") {
+    mediaRecorder.pause();
+    recElapsed += (performance.now() - recStartTime) / 1000;
+    cancelAnimationFrame(timerRAF);
+    recState = "paused";
+    recPause.textContent = "▶";
+    recPause.title = "계속";
+    recStatus.textContent = "일시정지";
+    recTimer.classList.remove("recording");
+  } else if (recState === "paused") {
+    mediaRecorder.resume();
+    recStartTime = performance.now();
+    recState = "recording";
+    recPause.textContent = "⏸";
+    recPause.title = "일시정지";
+    recStatus.textContent = "녹음 중";
+    recTimer.classList.add("recording");
+    updateTimer();
+  }
+}
+
+function stopRecording() {
+  if (mediaRecorder && (recState === "recording" || recState === "paused")) {
+    if (recState === "recording") {
+      recElapsed += (performance.now() - recStartTime) / 1000;
+    }
+    cancelAnimationFrame(timerRAF);
+    cancelAnimationFrame(waveRAF);
+    mediaRecorder.stop();
+    audioStream.getTracks().forEach(t => t.stop());
+    // Clean up mix-mode source streams + mixer context (if any)
+    if (audioStream._sourceStreams) {
+      audioStream._sourceStreams.forEach(s => s.getTracks().forEach(t => t.stop()));
+    }
+    if (audioStream._mixCtx) {
+      audioStream._mixCtx.close().catch(() => {});
+    }
+    if (audioCtx) { audioCtx.close(); audioCtx = null; }
+    analyser = null;
+  }
+}
+
+function finishRecording() {
+  recState = "done";
+  recToggle.textContent = "⏺";
+  recToggle.title = "새 녹음";
+  recToggle.classList.remove("recording");
+  recPause.disabled = true;
+  recPause.textContent = "⏸";
+  recDiscard.disabled = false;
+  recTimer.classList.remove("recording");
+
+  const finalDb = overallDb();
+  const dbLabel = isFinite(finalDb) ? `${finalDb.toFixed(0)} dB` : "—";
+  recStatus.textContent = `녹음 완료 — ${fmtTime(recElapsed)} · 평균 ${dbLabel}`;
+
+  recLevel.classList.remove("silent", "good");
+  if (finalDb < SILENCE_DB) {
+    recLevel.classList.add("silent");
+    recLevel.textContent = `⚠️ 무음으로 녹음됨 (평균 ${dbLabel}) — 마이크 입력이 캡처되지 않은 것 같습니다.`;
+  } else if (finalDb >= -40) {
+    recLevel.classList.add("good");
+    recLevel.textContent = `정상 입력 레벨 (평균 ${dbLabel})`;
+  } else {
+    recLevel.textContent = `입력 레벨 (평균 ${dbLabel}) — 다소 작음`;
+  }
+
+  const ext = (mediaRecorder.mimeType || "").includes("mp4") ? ".m4a" : ".webm";
+  const blob = new Blob(audioChunks, { type: mediaRecorder.mimeType });
+  const url = URL.createObjectURL(blob);
+  recAudio.src = url;
+  recResult.classList.remove("hidden");
+
+  // Create a File-like object for upload
+  const now = new Date();
+  const ts = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  currentFile = new File([blob], `recording-${ts}${ext}`, { type: mediaRecorder.mimeType });
+  // Tag with measured dB so the submit handler can warn before uploading.
+  currentFile._measuredDb = finalDb;
+  updateSubmitState();
+
+  drawIdleWaveform();
+}
+
+function discardRecording() {
+  if (recState === "recording" || recState === "paused") {
+    cancelAnimationFrame(timerRAF);
+    cancelAnimationFrame(waveRAF);
+    if (mediaRecorder) {
+      mediaRecorder.ondataavailable = null;
+      mediaRecorder.onstop = null;
+      mediaRecorder.stop();
+    }
+    if (audioStream) audioStream.getTracks().forEach(t => t.stop());
+    if (audioCtx) { audioCtx.close(); audioCtx = null; }
+    analyser = null;
+  }
+  audioChunks = [];
+  recState = "idle";
+  recToggle.textContent = "⏺";
+  recToggle.title = "녹음 시작";
+  recToggle.classList.remove("recording");
+  recPause.disabled = true;
+  recPause.textContent = "⏸";
+  recDiscard.disabled = true;
+  recTimer.textContent = "00:00";
+  recTimer.classList.remove("recording");
+  recStatus.textContent = "녹음 대기";
+  recResult.classList.add("hidden");
+  recLevel.textContent = "";
+  recLevel.classList.remove("silent", "good");
+  recElapsed = 0;
+  currentFile = null;
+  silenceMetric = null;
+  updateSubmitState();
+  drawIdleWaveform();
+}
+
+recToggle.addEventListener("click", () => {
+  if (recState === "idle" || recState === "done") {
+    if (recState === "done") discardRecording();
+    startRecording();
+  } else {
+    stopRecording();
+  }
+});
+recPause.addEventListener("click", pauseRecording);
+recDiscard.addEventListener("click", discardRecording);
+
+// ── Progress / Submit ──
+const STAGE_ORDER = ["transcribing", "summarizing", "writing_notion", "creating_tasks", "preparing_loop", "updating_calendar"];
+
+function markStage(current, isError) {
+  const currentIdx = STAGE_ORDER.indexOf(current);
+  stepEls.forEach((el, idx) => {
+    el.classList.remove("active", "done", "err");
+    const box = el.querySelector(".step-box");
+    if (isError && idx === currentIdx) { el.classList.add("err"); box.textContent = "✕"; return; }
+    if (currentIdx > idx || current === "done") { el.classList.add("done"); box.textContent = "✓"; }
+    else if (currentIdx === idx) { el.classList.add("active"); box.innerHTML = '<span class="spinner"></span>'; }
+    else { box.textContent = ""; }
+  });
+  if (current === "done") {
+    stepEls.forEach((el) => { el.classList.add("done"); el.querySelector(".step-box").textContent = "✓"; });
+  }
+}
+
+submitBtn.addEventListener("click", async () => {
+  if (!currentFile) return;
+
+  // Block silent recordings up-front — they always produce empty transcripts
+  // and waste the whisper-cli pass (and the user's time).
+  const measured = currentFile._measuredDb;
+  if (typeof measured === "number" && measured < SILENCE_DB) {
+    const proceed = confirm(
+      `⚠️ 이 녹음은 거의 무음입니다 (평균 ${measured.toFixed(0)} dB).\n\n` +
+      `전사 결과가 빈 채로 나올 가능성이 매우 높습니다.\n` +
+      `(정상 음성: -25 ~ -15 dB, 무음 기준: ${SILENCE_DB} dB)\n\n` +
+      `원인 확인:\n` +
+      `• 마이크 모드: Windows 설정에서 올바른 입력 장치가 선택됐는지, 게인이 0이 아닌지\n` +
+      `• 시스템 모드: 화면 공유 시 ‘오디오 공유’ 체크, ‘탭/창’ 선택했는지\n\n` +
+      `그래도 업로드하시겠습니까?`
+    );
+    if (!proceed) {
+      return;
+    }
+  }
+
+  submitBtn.disabled = true;
+  progressCard.classList.remove("hidden");
+  resultCard.classList.add("hidden");
+  msg.classList.remove("err");
+  msg.textContent = "업로드 중...";
+  markStage("transcribing", false);
+
+  const fd = new FormData();
+  fd.append("file", currentFile);
+  fd.append("meeting_date", $("meetingDate").value);
+  fd.append("participants", $("participants").value);
+  fd.append("project", $("project").value);
+  fd.append("glossary", $("glossary").value);
+  fd.append("prior_context", calendarPriorContext || "");
+  fd.append("meeting_note", $("meetingNote").value);
+  fd.append("page_id", $("pageId").value);
+  fd.append("calendar_id", selectedCalendarEvent?.calendar_id || "");
+  fd.append("calendar_event_id", selectedCalendarEvent?.id || "");
+  const audioProfile = activeTab === "record"
+    ? (document.querySelector('input[name="recSource"]:checked')?.value || "mic")
+    : "upload";
+  const transcriptionProfile =
+    document.querySelector('input[name="transcriptionProfile"]:checked')?.value || "balanced";
+  fd.append("audio_profile", audioProfile);
+  fd.append("transcription_profile", transcriptionProfile);
+  fd.append("enhance_audio", $("enhanceAudio").checked ? "1" : "0");
+
+  let jobId;
+  try {
+    const resp = await fetch("/api/process", { method: "POST", body: fd });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(err.detail || "업로드 실패");
+    }
+    const data = await resp.json();
+    jobId = data.job_id;
+  } catch (e) {
+    msg.textContent = "업로드 오류: " + e.message;
+    msg.classList.add("err");
+    submitBtn.disabled = false;
+    return;
+  }
+
+  msg.textContent = "처리 중...";
+  const es = new EventSource(`/api/status/${jobId}`);
+  es.onmessage = (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.error) {
+      markStage(data.stage || "transcribing", true);
+      msg.textContent = data.message || data.error;
+      msg.classList.add("err");
+      es.close();
+      submitBtn.disabled = false;
+      return;
+    }
+    markStage(data.stage, false);
+    msg.textContent = data.message || "";
+    if ((data.finished || data.stage === "done") && data.result) {
+      es.close();
+      showResult(data.result);
+      submitBtn.disabled = false;
+    }
+  };
+  es.onerror = () => {};
+});
+
+function showResult(r) {
+  resultCard.classList.remove("hidden");
+  $("resultTitle").textContent = r.title || "회의 페이지";
+  const calText = r.calendar?.updated ? " · Calendar 기록 완료" : "";
+  const rtfText = Number.isFinite(Number(r.transcription?.rtf))
+    ? ` · RTF ${Number(r.transcription.rtf).toFixed(3)}`
+    : "";
+  $("resultMeta").textContent = `전사 ${r.transcript_duration?.toFixed?.(0) || '?'}초${rtfText} · Action Items ${r.task_count}건${calText}`;
+  $("notionLink").href = r.meeting_url;
+  const warnBox = $("warnBox");
+  warnBox.innerHTML = "";
+  if (r.warnings && r.warnings.length) {
+    for (const w of r.warnings) {
+      const d = document.createElement("div");
+      d.className = "warn";
+      d.textContent = w;
+      warnBox.appendChild(d);
+    }
+  }
+  refreshTranscriptionStatus();
+}
+</script>
+</body>
+</html>
