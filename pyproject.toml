@@ -15,6 +15,7 @@ dependencies = [
     "google-auth-oauthlib>=1.2",
     "google-auth-httplib2>=0.2",
     "pycaw>=20240210; sys_platform == 'win32'",
+    "pydantic>=2.0",
 ]
 
 [build-system]

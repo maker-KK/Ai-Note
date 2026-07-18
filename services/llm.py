@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from prompts.meeting_summary import SYSTEM_PROMPT, render_user_prompt
+from services.models import SummaryResponse
 
 logger = logging.getLogger("whisper-recorder.llm")
 
@@ -155,32 +156,70 @@ def summarize(
     model: str | None = None,  # kept for signature compatibility; ignored (use CODEX_MODEL env)
 ) -> dict[str, Any]:
     """Call Codex SDK and parse the JSON response."""
-    user_prompt = render_user_prompt(
-        meeting_date=meeting_date,
-        participants_csv=participants_csv,
-        project_hint=project_hint,
-        glossary=glossary,
-        prior_context=prior_context,
-        transcript=transcript,
-    )
-
+    CHUNK_SIZE = 15000
+    OVERLAP = 1000
+    
+    step = CHUNK_SIZE - OVERLAP
+    # Ensure step is positive, just in case
+    if step <= 0:
+        step = CHUNK_SIZE
+    
+    chunks = [transcript[i:i+CHUNK_SIZE] for i in range(0, max(1, len(transcript)), step)]
+    
+    all_responses = []
+    output_schema = SummaryResponse.model_json_schema()
+    
     logger.info(
-        "calling Codex SDK model=%s reasoning=%s user_prompt_len=%d",
+        "summarize called. model=%s reasoning=%s chunks=%d",
         os.environ.get("CODEX_MODEL") or DEFAULT_CODEX_MODEL,
         os.environ.get("CODEX_REASONING_EFFORT") or "(default)",
-        len(user_prompt),
+        len(chunks),
     )
 
-    text, usage = _call_codex(system_prompt=SYSTEM_PROMPT, user_prompt=user_prompt)
-    _log_usage(usage, len(text))
-
-    try:
-        return _parse_or_retry(text)
-    except json.JSONDecodeError as e:
-        logger.warning("JSON parse failed, one retry: %s", e)
-        retry_prompt = (
-            user_prompt
-            + "\n\n[이전 응답이 유효한 JSON이 아니었습니다. 순수 JSON 객체 하나만 다시 출력하세요. 코드펜스/설명 금지.]"
+    for i, chunk in enumerate(chunks):
+        logger.info(f"Processing transcript chunk {i+1}/{len(chunks)} (length: {len(chunk)})")
+        user_prompt = render_user_prompt(
+            meeting_date=meeting_date,
+            participants_csv=participants_csv,
+            project_hint=project_hint,
+            glossary=glossary,
+            prior_context=prior_context,
+            transcript=chunk,
         )
-        text2, _ = _call_codex(system_prompt=SYSTEM_PROMPT, user_prompt=retry_prompt)
-        return _parse_or_retry(text2)
+
+        try:
+            raw_dict = generate_structured(
+                system_prompt=SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                output_schema=output_schema,
+            )
+            # Pydantic validation
+            validated_response = SummaryResponse.model_validate(raw_dict)
+            all_responses.append(validated_response)
+        except Exception as e:
+            logger.error(f"Failed to process chunk {i+1}: {e}")
+            if not all_responses and i == len(chunks) - 1:
+                # If everything failed, raise
+                raise RuntimeError(f"모든 청크 요약에 실패했습니다: {e}")
+    
+    if not all_responses:
+        raise RuntimeError("유효한 요약 결과가 없습니다.")
+    
+    # Merge responses
+    merged = all_responses[0]
+    for r in all_responses[1:]:
+        # Append action items
+        merged.action_items.extend(r.action_items)
+        # Merge page body markdown
+        merged.page_body_markdown += f"\n\n---\n\n## (이어짐)\n\n{r.page_body_markdown}"
+        # Merge decisions
+        if r.meeting.decisions_text.strip():
+            merged.meeting.decisions_text += f"\n{r.meeting.decisions_text.strip()}"
+        # Meta info
+        merged.meta.low_confidence_sections.extend(r.meta.low_confidence_sections)
+        if r.meta.unclear_speakers:
+            merged.meta.unclear_speakers = True
+        if r.meta.recommended_status == '재정리필요':
+            merged.meta.recommended_status = '재정리필요'
+            
+    return merged.model_dump()
